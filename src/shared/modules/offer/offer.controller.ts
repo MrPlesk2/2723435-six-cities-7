@@ -1,10 +1,9 @@
 import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { inject, injectable } from 'inversify';
-import { CityName } from '../../../types.js';
+import { CITY_NAMES } from '../../../types.js';
 import { Controller } from '../../libs/rest/controller.js';
 import { HttpError } from '../../libs/rest/http-error.js';
-import { DocumentExistsMiddleware } from '../../libs/rest/middleware/document-exists.middleware.js';
 import { ValidateDtoMiddleware } from '../../libs/rest/middleware/validate-dto.middleware.js';
 import { ValidateObjectIdMiddleware } from '../../libs/rest/middleware/validate-object-id.middleware.js';
 import { Component } from '../../types/index.js';
@@ -16,7 +15,6 @@ import { OfferService } from './offer-service.interface.js';
 import { toOfferRdo } from './rdo/offer.rdo.js';
 
 type OfferParams = { offerId: string };
-type ExistingOffer = NonNullable<Awaited<ReturnType<OfferService['findById']>>>;
 
 // Select only the fields declared by the public contract. This is not validation.
 export function getOfferData(dto: UpdateOfferDto): UpdateOfferDto {
@@ -32,48 +30,52 @@ export class OfferController extends Controller {
     @inject(Component.AuthService) private readonly auth: AuthService,
   ) {
     super();
-    const offerExists = () => new DocumentExistsMiddleware(this.offers, 'Offer', 'offerId');
-    const privateRoute = () => new PrivateRouteMiddleware(this.auth);
+    const privateRoute = new PrivateRouteMiddleware(this.auth);
+    const validateId = new ValidateObjectIdMiddleware('offerId');
     this.addRoute({ path: '/', method: 'get', handler: this.index });
     this.addRoute({ path: '/premium', method: 'get', handler: this.premium });
     this.addRoute({
       path: '/:offerId', method: 'get', handler: this.show,
-      middleware: [new ValidateObjectIdMiddleware('offerId'), offerExists()],
+      middleware: [validateId],
     });
     this.addRoute({
       path: '/', method: 'post', handler: this.create,
-      middleware: [new ValidateDtoMiddleware(CreateOfferDto), privateRoute()],
+      middleware: [privateRoute, new ValidateDtoMiddleware(CreateOfferDto)],
     });
     this.addRoute({
       path: '/:offerId', method: 'patch', handler: this.update,
-      middleware: [
-        new ValidateObjectIdMiddleware('offerId'),
-        new ValidateDtoMiddleware(UpdateOfferDto),
-        privateRoute(),
-        offerExists(),
-      ],
+      middleware: [privateRoute, validateId, new ValidateDtoMiddleware(UpdateOfferDto)],
     });
     this.addRoute({
       path: '/:offerId', method: 'delete', handler: this.delete,
-      middleware: [new ValidateObjectIdMiddleware('offerId'), privateRoute(), offerExists()],
+      middleware: [privateRoute, validateId],
     });
   }
 
   public async index(request: Request, response: Response): Promise<void> {
     const user = await this.auth.getUser(request, false);
-    const offers = await this.offers.find(request.query.limit === undefined ? undefined : Number(request.query.limit));
+    const { limit } = request.query;
+    if (limit !== undefined && (typeof limit !== 'string' || !/^\d+$/.test(limit)
+      || !Number.isSafeInteger(Number(limit)) || Number(limit) < 1)) {
+      throw new HttpError(StatusCodes.BAD_REQUEST, 'Limit must be a positive integer');
+    }
+    const offers = await this.offers.find(limit === undefined ? undefined : Number(limit));
     this.ok(response, offers.map((offer) => toOfferRdo(offer, user, true)));
   }
 
   public async premium(request: Request, response: Response): Promise<void> {
     const user = await this.auth.getUser(request, false);
-    const offers = await this.offers.findPremium(request.query.city as CityName);
+    const city = CITY_NAMES.find((name) => name === request.query.city);
+    if (!city) {
+      throw new HttpError(StatusCodes.BAD_REQUEST, 'A supported city is required');
+    }
+    const offers = await this.offers.findPremium(city);
     this.ok(response, offers.map((offer) => toOfferRdo(offer, user, true)));
   }
 
   public async show(request: Request<OfferParams>, response: Response): Promise<void> {
     const user = await this.auth.getUser(request, false);
-    const offer = await this.offers.findById(request.params.offerId) as ExistingOffer;
+    const offer = await this.findOffer(request.params.offerId);
     this.ok(response, toOfferRdo(offer, user));
   }
 
@@ -86,9 +88,13 @@ export class OfferController extends Controller {
 
   public async update(request: Request<OfferParams, unknown, UpdateOfferDto>, response: Response): Promise<void> {
     const user = await this.auth.requireUser(request);
-    const offer = await this.offers.findById(request.params.offerId) as ExistingOffer;
+    const offer = await this.findOffer(request.params.offerId);
     this.checkAuthor(offer, user.id);
-    const updated = await this.offers.updateById(offer.id, user.id, getOfferData(request.body));
+    const data = getOfferData(request.body);
+    if (!Object.keys(data).length) {
+      throw new HttpError(StatusCodes.BAD_REQUEST, 'At least one editable field is required');
+    }
+    const updated = await this.offers.updateById(offer.id, user.id, data);
     if (!updated) {
       throw new HttpError(StatusCodes.NOT_FOUND, 'Offer not found');
     }
@@ -97,7 +103,7 @@ export class OfferController extends Controller {
 
   public async delete(request: Request<OfferParams>, response: Response): Promise<void> {
     const user = await this.auth.requireUser(request);
-    const offer = await this.offers.findById(request.params.offerId) as ExistingOffer;
+    const offer = await this.findOffer(request.params.offerId);
     this.checkAuthor(offer, user.id);
     if (!await this.offers.deleteById(offer.id, user.id)) {
       throw new HttpError(StatusCodes.NOT_FOUND, 'Offer not found');

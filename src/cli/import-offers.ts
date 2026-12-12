@@ -131,7 +131,7 @@ const parseOffer = (line: string, lineNumber: number): Offer => {
     type: parseEnum(housingType, 'type', HOUSING_TYPES),
     bedrooms: parseNumber(bedrooms, 'bedrooms', OfferBedrooms.Min, OfferBedrooms.Max, true),
     maxAdults: parseNumber(maxAdults, 'maxAdults', OfferMaxAdults.Min, OfferMaxAdults.Max, true),
-    price: parseNumber(price, 'price', OfferPrice.Min, OfferPrice.Max, true),
+    price: parseNumber(price, 'price', OfferPrice.Min, OfferPrice.Max),
     goods: amenityList,
     author: {
       name: parseRequiredString(authorName, 'authorName', UserNameLength.Min, UserNameLength.Max),

@@ -115,7 +115,6 @@ export class OfferEntity extends defaultClasses.TimeStamps {
     required: true,
     min: [OfferPrice.Min, `Min price is ${OfferPrice.Min}`],
     max: [OfferPrice.Max, `Max price is ${OfferPrice.Max}`],
-    validate: { validator: Number.isInteger, message: 'Price must be an integer' },
   })
   public price!: number;
 

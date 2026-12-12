@@ -3,6 +3,7 @@ import { createWriteStream } from 'node:fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { CITY_LOCATIONS } from './city-locations.js';
+import { OFFER_IMAGES_COUNT, OfferDescriptionLength, OfferTitleLength } from '../shared/modules/offer/offer.constant.js';
 import { AMENITIES, CITY_NAMES, HOUSING_TYPES, USER_TYPES } from '../types.js';
 import type { Offer, OfferTemplate } from '../types.js';
 
@@ -20,7 +21,7 @@ const pick = <T>(items: readonly T[]): T => items[randomInteger(0, items.length 
 const sanitizeTsvValue = (value: string | number | boolean): string =>
   String(value).replace(/[\t\r\n]+/g, ' ').trim();
 
-const normalizeTemplates = (payload: unknown): OfferTemplate[] => {
+const normalizeTemplates = (payload: unknown): { templates: OfferTemplate[]; images: string[] } => {
   if (payload && typeof payload === 'object') {
     const source = 'api' in payload && payload.api && typeof payload.api === 'object'
       ? payload.api as Record<string, unknown>
@@ -31,44 +32,51 @@ const normalizeTemplates = (payload: unknown): OfferTemplate[] => {
     if (titles.length > 0 && descriptions.length > 0) {
       const maxLength = Math.min(titles.length, descriptions.length);
       const templates = Array.from({ length: maxLength }, (_, index) => ({
-        title: String(titles[index]),
-        description: String(descriptions[index]),
-      })).filter(({ title, description }) => title.length >= 10 && description.length >= 20);
+        title: sanitizeTsvValue(titles[index]),
+        description: sanitizeTsvValue(descriptions[index]),
+      })).filter(({ title, description }) => title.length >= OfferTitleLength.Min && title.length <= OfferTitleLength.Max
+        && description.length >= OfferDescriptionLength.Min && description.length <= OfferDescriptionLength.Max);
 
       if (templates.length === 0) {
         throw new Error('В объекте с titles/descriptions нет валидных шаблонов');
       }
 
-      return templates;
+      const images = Array.isArray(source.offerImages)
+        ? source.offerImages.filter((image): image is string => typeof image === 'string' && /^https?:\/\/[^\s,]+$/.test(image))
+        : [];
+      return { templates, images };
     }
   }
 
   throw new Error('JSON-сервис должен вернуть объект с полями titles и descriptions внутри api');
 };
 
-const fetchTemplates = async (url: string): Promise<OfferTemplate[]> => {
+const fetchTemplates = async (url: string) => {
   const response = await axios.get<unknown>(url);
   return normalizeTemplates(response.data);
 };
 
-const createOffer = (template: OfferTemplate): Offer => {
+const createOffer = (template: OfferTemplate, imagePool: string[], url: string): Offer => {
   const cityName = pick(CITY_NAMES);
   const cityLocation = CITY_LOCATIONS[cityName];
   const selectedAmenities = [...AMENITIES]
     .sort(() => Math.random() - 0.5)
     .slice(0, randomInteger(1, AMENITIES.length));
-  const imageNames = Array.from({ length: 6 }, (_, index) => `photo-${randomInteger(1, 10000)}-${index + 1}.jpg`);
+  const start = randomInteger(0, Math.max(0, imagePool.length - 1));
+  const images = Array.from({ length: OFFER_IMAGES_COUNT }, (_, index) =>
+    index < imagePool.length ? imagePool[(start + index) % imagePool.length]
+      : new URL(`/img/photo-${randomInteger(1, 10000)}-${index + 1}.jpg`, url).href);
 
   return {
     title: template.title,
     description: template.description,
     publishedAt: new Date(Date.now() - randomInteger(0, 365) * 24 * 60 * 60 * 1000),
     city: { name: cityName, location: cityLocation },
-    previewImage: `/img/${imageNames[0]}`,
-    images: imageNames.map((imageName) => `/img/${imageName}`),
+    previewImage: images[0],
+    images,
     isPremium: Math.random() < 0.25,
-    isFavorite: Math.random() < 0.5,
-    rating: randomInteger(10, 50) / 10,
+    isFavorite: false,
+    rating: 1,
     type: pick(HOUSING_TYPES),
     bedrooms: randomInteger(1, 8),
     maxAdults: randomInteger(1, 10),
@@ -77,7 +85,6 @@ const createOffer = (template: OfferTemplate): Offer => {
     author: {
       name: 'Alex Morgan',
       email: `author${randomInteger(1, 1000000)}@example.com`,
-      avatarUrl: `/img/avatar-${randomInteger(1, 100)}.jpg`,
       type: pick(USER_TYPES),
     },
     commentsCount: 0,
@@ -117,11 +124,11 @@ export const generateOffers = async (countValue: string, filepath: string, url: 
     throw new Error('Количество предложений должно быть положительным целым числом');
   }
 
-  const templates = await fetchTemplates(url);
+  const { templates, images } = await fetchTemplates(url);
   async function* createTsvRows(): AsyncGenerator<string> {
     yield `${TSV_HEADER}\n`;
     for (let index = 0; index < count; index += 1) {
-      yield `${serializeOffer(createOffer(pick(templates)))}\n`;
+      yield `${serializeOffer(createOffer(pick(templates), images, url))}\n`;
     }
   }
 

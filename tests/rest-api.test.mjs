@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -80,7 +80,7 @@ async function withApi(run) {
     return response.json();
   };
   try {
-    await run({ url, json, login, user, offer, offers, errors });
+    await run({ url, json, login, user, offer, offers, errors, uploadDirectory });
   } finally {
     server.closeAllConnections();
     await app.close();
@@ -88,6 +88,77 @@ async function withApi(run) {
     assert.equal(disconnected, true);
   }
 }
+
+test('CORS covers preflight requests, public routes and authorization errors', () => withApi(async ({ url, offer }) => {
+  const headers = { Origin: 'http://localhost:5173' };
+  const preflight = await fetch(`${url}/offers/${offer.id}`, {
+    method: 'OPTIONS',
+    headers: { ...headers, 'Access-Control-Request-Method': 'PATCH', 'Access-Control-Request-Headers': 'Authorization, Content-Type' },
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
+  assert.match(preflight.headers.get('access-control-allow-methods'), /PATCH/);
+  assert.match(preflight.headers.get('access-control-allow-headers'), /authorization/i);
+  for (const path of ['/offers', '/favorites', '/missing']) {
+    const response = await fetch(url + path, { headers });
+    assert.equal(response.headers.get('access-control-allow-origin'), '*');
+  }
+}));
+
+test('all private routes check the session before ID and DTO validation', () => withApi(async ({ url, json, login, offers }) => {
+  offers.findById = () => assert.fail('Unexpected lookup');
+  const routes = [
+    ['POST', '/offers'], ['PATCH', '/offers/bad'], ['DELETE', '/offers/bad'],
+    ['POST', '/offers/bad/comments'], ['GET', '/favorites'], ['PUT', '/favorites/bad'],
+    ['DELETE', '/favorites/bad'], ['POST', '/users/avatar'], ['GET', '/users/login'], ['DELETE', '/users/logout'],
+  ];
+  for (const [method, path] of routes) {
+    for (const token of [undefined, 'invalid']) {
+      const response = await fetch(url + path, json(method, undefined, token));
+      assert.equal(response.status, 401, method + ' ' + path);
+      assert.ok((await response.json()).message);
+    }
+  }
+  const { token } = await login();
+  assert.equal((await fetch(url + '/users/register', json('POST', {}, token))).status, 403);
+}));
+
+test('query parameters and ObjectIds are checked before querying offers', () => withApi(async ({ url, offers }) => {
+  const limits = [];
+  const cities = [];
+  offers.find = async (limit) => { limits.push(limit); return []; };
+  offers.findPremium = async (city) => { cities.push(city); return []; };
+  for (const query of ['?limit=', '?limit=0', '?limit=-1', '?limit=1.5', '?limit=abc', '?limit=1&limit=2',
+    '?limit=9007199254740992', '/premium', '/premium?city=London', '/premium?city=Paris&city=Cologne',
+    '/premium?city[$ne]=Paris', '/abcdefghijkl']) {
+    const response = await fetch(url + '/offers' + query);
+    assert.equal(response.status, 400, query);
+    assert.ok((await response.json()).message);
+  }
+  for (const query of ['', '?limit=72', '/premium?city=Dusseldorf']) {
+    assert.equal((await fetch(url + '/offers' + query)).status, 200);
+  }
+  assert.deepEqual(limits, [undefined, 72]);
+  assert.deepEqual(cities, ['Dusseldorf']);
+}));
+
+test('offer validation prevents invalid writes and empty patches', () => withApi(async ({ url, json, login, offer, offers }) => {
+  const { token } = await login();
+  offers.create = offers.updateById = () => assert.fail('Unexpected write');
+  for (const data of [
+    { location: [] }, { location: null }, { location: { latitude: 10 } }, { location: { latitude: 91, longitude: 0 } },
+    { images: offer.images.slice(1) }, { isPremium: null }, { type: 'flat' }, { price: 99 }, { price: null },
+    { goods: [] }, { goods: ['Fridge', 'Fridge'] }, { bedrooms: 9 }, { maxAdults: 11 },
+    { publishedAt: '2026-02-30T12:00:00Z' },
+  ]) {
+    assert.equal((await fetch(url + '/offers', json('POST', { ...offer, ...data }, token))).status, 400, JSON.stringify(data));
+    assert.equal((await fetch(url + '/offers/' + offer.id, json('PATCH', data, token))).status, 400, JSON.stringify(data));
+  }
+  assert.equal((await fetch(url + '/offers', json('POST', { ...offer, location: undefined }, token))).status, 400);
+  for (const data of [{}, { authorId: 'forged', rating: 5 }, []]) {
+    assert.equal((await fetch(url + '/offers/' + offer.id, json('PATCH', data, token))).status, 400);
+  }
+}));
 
 test('public offer responses follow preview and detail contracts without confidential fields', () => withApi(async ({ url, offer }) => {
   for (const path of ['/offers', '/offers/premium?city=Paris']) {
@@ -119,6 +190,25 @@ test('sessions support login, check, logout and reject invalid credentials and t
   assert.equal((await fetch(`${url}/offers`, json('GET', undefined, 'invalid'))).status, 401);
   assert.equal((await fetch(`${url}/users/login`, json('POST', { email: 'alice@example.com', password: 'wrong' }))).status, 401);
   assert.equal((await fetch(`${url}/favorites`)).status, 401);
+}));
+
+test('invalid registrations do not leave files and a missing avatar gets a default', () => withApi(async ({ url, json, uploadDirectory }) => {
+  const data = { name: 'Bob', email: 'bob@example.com', password: '123456', type: 'pro' };
+  const form = new FormData();
+  for (const [key, value] of Object.entries(data)) {
+    form.set(key, value);
+  }
+  form.set('avatar', new Blob(['not an image'], { type: 'image/png' }), 'avatar.png');
+  assert.equal((await fetch(url + '/users/register', { method: 'POST', body: form })).status, 415);
+  form.set('avatar', new Blob([Buffer.from('ffd8ffe0', 'hex')], { type: 'image/jpeg' }), 'avatar.jpg');
+  form.set('password', 'short');
+  assert.equal((await fetch(url + '/users/register', { method: 'POST', body: form })).status, 400);
+  assert.deepEqual(await readdir(uploadDirectory), []);
+  const response = await fetch(url + '/users/register', json('POST', data));
+  assert.equal(response.status, 201);
+  const user = await response.json();
+  assert.ok(user.avatarUrl);
+  assert.equal(user.password, undefined);
 }));
 
 test('registration handles multipart avatar, duplicate email and authenticated clients', () => withApi(async ({ url, json, login }) => {
@@ -188,6 +278,7 @@ test('favorites are personal and repeatable; successful deletions have no body',
 test('comments are listed and created through validated routes', () => withApi(async ({ url, json, login, offer }) => {
   const list = await fetch(`${url}/offers/${offer.id}/comments`);
   assert.equal(list.status, 200);
+  assert.equal((await fetch(`${url}/offers/${offer.id}/comments`, json('GET', undefined, 'invalid'))).status, 401);
   const [comment] = await list.json();
   assert.equal(comment.text, 'Wonderful place');
   assert.equal(comment.author.password, undefined);

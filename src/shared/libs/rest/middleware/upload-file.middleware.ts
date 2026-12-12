@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { NextFunction, Request, RequestHandler, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
@@ -9,19 +10,17 @@ import { HttpError } from '../http-error.js';
 import { Middleware } from '../middleware.interface.js';
 
 type UploadFileOptions = {
-  allowedMimeTypes?: readonly string[];
+  signatures?: Readonly<Record<string, Buffer>>;
   maxFileSize?: number;
   required?: boolean;
 };
 
 export class UploadFileMiddleware implements Middleware {
   private readonly upload: RequestHandler;
-  private readonly required: boolean;
 
-  constructor(uploadDirectory: string, fieldName: string, options: UploadFileOptions = {}) {
+  constructor(uploadDirectory: string, fieldName: string, private readonly options: UploadFileOptions = {}) {
     const destination = resolve(uploadDirectory);
     mkdirSync(destination, { recursive: true });
-    this.required = options.required ?? true;
 
     const storage = multer.diskStorage({
       destination,
@@ -40,7 +39,7 @@ export class UploadFileMiddleware implements Middleware {
       storage,
       limits: options.maxFileSize ? { fileSize: options.maxFileSize } : undefined,
       fileFilter: (_request, file, callback) => {
-        if (options.allowedMimeTypes && !options.allowedMimeTypes.includes(file.mimetype)) {
+        if (options.signatures && !options.signatures[file.mimetype]) {
           callback(new HttpError(StatusCodes.UNSUPPORTED_MEDIA_TYPE, 'Unsupported file type'));
           return;
         }
@@ -49,17 +48,26 @@ export class UploadFileMiddleware implements Middleware {
     }).single(fieldName);
   }
 
-  public execute(request: Request, response: Response, next: NextFunction): void {
-    this.upload(request, response, (error?: unknown) => {
-      if (error) {
-        next(error);
-        return;
-      }
-      if (this.required && !request.file) {
-        next(new HttpError(StatusCodes.BAD_REQUEST, 'File is required'));
-        return;
-      }
-      next();
+  public async execute(request: Request, response: Response, next: NextFunction): Promise<void> {
+    await new Promise<void>((resolveUpload, reject) => {
+      this.upload(request, response, (error?: unknown) => error ? reject(error) : resolveUpload());
     });
+    if (!request.file && this.options.required !== false) {
+      throw new HttpError(StatusCodes.BAD_REQUEST, 'File is required');
+    }
+    if (request.file && this.options.signatures) {
+      const signature = this.options.signatures[request.file.mimetype];
+      const file = await open(request.file.path, 'r');
+      try {
+        const header = Buffer.alloc(signature.length);
+        const { bytesRead } = await file.read(header, 0, header.length, 0);
+        if (bytesRead !== signature.length || !header.equals(signature)) {
+          throw new HttpError(StatusCodes.UNSUPPORTED_MEDIA_TYPE, 'File content does not match its type');
+        }
+      } finally {
+        await file.close();
+      }
+    }
+    next();
   }
 }

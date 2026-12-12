@@ -3,8 +3,9 @@ info:
   title: REST API проекта «Шесть городов»
   version: 1.0.0
   description: >-
-    API аренды жилья. Авторизация на основе сессий: токен передаётся в Authorization: Bearer
-    <token>. В публичных методах токен необязателен; переданный недействительный токен вызывает 401.
+    API аренды жилья. Передавайте токен сессии в заголовке Authorization в формате Bearer <token>.
+    В публичных GET-запросах токен необязателен. Недействительный токен вызывает 401.
+    CORS разрешает обращения с любого источника. Предварительные запросы OPTIONS не требуют сессии.
     Пароли и хеши не возвращаются. Даты передаются в RFC 3339. Ошибки валидации не изменяют данные.
 servers:
   - url: http://localhost:4000
@@ -36,7 +37,7 @@ paths:
             type: integer
             minimum: 1
             default: 60
-          description: Количество предложений; верхний предел не установлен.
+          description: Можно запросить больше 60 предложений. Укажите целое положительное число.
       responses:
         '200':
           description: Предложения от новых к старым. Пустой результат — [].
@@ -247,6 +248,20 @@ paths:
       requestBody:
         required: true
         content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, email, password, type]
+              properties:
+                name:
+                  $ref: '#/components/schemas/RegisterUser/properties/name'
+                email:
+                  $ref: '#/components/schemas/RegisterUser/properties/email'
+                password:
+                  $ref: '#/components/schemas/Password'
+                type:
+                  $ref: '#/components/schemas/UserType'
           multipart/form-data:
             schema:
               $ref: '#/components/schemas/RegisterUser'
@@ -262,6 +277,8 @@ paths:
                 $ref: '#/components/schemas/User'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
@@ -327,6 +344,7 @@ paths:
                 avatar:
                   type: string
                   format: binary
+                  description: Изображение JPG или PNG размером до 5 МБ.
               required:
                 - avatar
             encoding:
@@ -334,7 +352,7 @@ paths:
                 contentType: image/jpeg, image/png
       responses:
         '201':
-          description: User data with the uploaded avatar URL.
+          description: Данные пользователя со ссылкой на загруженный аватар.
           content:
             application/json:
               schema:
@@ -565,8 +583,8 @@ components:
           format: email
         avatarUrl:
           type: string
-          format: uri
-          description: Если аватар не загружен, возвращается URL изображения по умолчанию.
+          format: uri-reference
+          description: Путь к файлу в /upload/ или ссылка на изображение по умолчанию.
         type:
           $ref: '#/components/schemas/UserType'
       required:
@@ -593,7 +611,7 @@ components:
         avatar:
           type: string
           format: binary
-          description: Необязательный файл JPG или PNG.
+          description: Необязательный файл JPG или PNG размером до 5 МБ.
       required:
         - name
         - email
@@ -607,7 +625,9 @@ components:
           type: string
           format: email
         password:
-          $ref: '#/components/schemas/Password'
+          type: string
+          format: password
+          writeOnly: true
       required:
         - email
         - password
@@ -687,7 +707,7 @@ components:
         - goods
         - location
       description: >-
-        Автор определяется по токену. Рейтинг и число комментариев рассчитывает сервер; избранное
+        Автор определяется по токену. Рейтинг и число комментариев рассчитывает сервер. Избранное
         изменяется отдельным ресурсом.
     UpdateOffer:
       type: object

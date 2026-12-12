@@ -1,6 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
-import { Types } from 'mongoose';
+import { isObjectIdOrHexString } from 'mongoose';
 import { HttpError } from '../http-error.js';
 import { Middleware } from '../middleware.interface.js';
 
@@ -10,7 +10,7 @@ export class ValidateObjectIdMiddleware implements Middleware {
   public execute(request: Request, _response: Response, next: NextFunction): void {
     const value = request.params[this.parameter];
 
-    if (!value || !Types.ObjectId.isValid(value)) {
+    if (!isObjectIdOrHexString(value)) {
       next(new HttpError(StatusCodes.BAD_REQUEST, `Invalid ${this.parameter}`));
       return;
     }

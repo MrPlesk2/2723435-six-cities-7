@@ -3,7 +3,6 @@ import { StatusCodes } from 'http-status-codes';
 import { inject, injectable } from 'inversify';
 import { Controller } from '../../libs/rest/controller.js';
 import { HttpError } from '../../libs/rest/http-error.js';
-import { DocumentExistsMiddleware } from '../../libs/rest/middleware/document-exists.middleware.js';
 import { ValidateObjectIdMiddleware } from '../../libs/rest/middleware/validate-object-id.middleware.js';
 import { Component } from '../../types/index.js';
 import { AuthService } from '../user/auth.service.js';
@@ -13,7 +12,6 @@ import { OfferService } from '../offer/offer-service.interface.js';
 import { toOfferRdo } from '../offer/rdo/offer.rdo.js';
 
 type FavoriteRequest = Request<{ offerId: string }>;
-type ExistingOffer = NonNullable<Awaited<ReturnType<OfferService['findById']>>>;
 
 @injectable()
 export class FavoriteController extends Controller {
@@ -23,16 +21,16 @@ export class FavoriteController extends Controller {
     @inject(Component.AuthService) private readonly auth: AuthService,
   ) {
     super();
-    const offerExists = () => new DocumentExistsMiddleware(this.offers, 'Offer', 'offerId');
-    const privateRoute = () => new PrivateRouteMiddleware(this.auth);
-    this.addRoute({ path: '/', method: 'get', handler: this.index, middleware: [privateRoute()] });
+    const privateRoute = new PrivateRouteMiddleware(this.auth);
+    const validateId = new ValidateObjectIdMiddleware('offerId');
+    this.addRoute({ path: '/', method: 'get', handler: this.index, middleware: [privateRoute] });
     this.addRoute({
       path: '/:offerId', method: 'put', handler: this.add,
-      middleware: [new ValidateObjectIdMiddleware('offerId'), privateRoute(), offerExists()],
+      middleware: [privateRoute, validateId],
     });
     this.addRoute({
       path: '/:offerId', method: 'delete', handler: this.remove,
-      middleware: [new ValidateObjectIdMiddleware('offerId'), privateRoute(), offerExists()],
+      middleware: [privateRoute, validateId],
     });
   }
 
@@ -52,7 +50,10 @@ export class FavoriteController extends Controller {
 
   private async change(request: FavoriteRequest, response: Response, add: boolean): Promise<void> {
     const user = await this.auth.requireUser(request);
-    const offer = await this.offers.findById(request.params.offerId) as ExistingOffer;
+    const offer = await this.offers.findById(request.params.offerId);
+    if (!offer) {
+      throw new HttpError(StatusCodes.NOT_FOUND, 'Offer not found');
+    }
     const dto = { offerId: offer.id };
     const updated = add ? await this.users.addFavorite(user.id, dto) : await this.users.removeFavorite(user.id, dto);
     if (!updated) {
