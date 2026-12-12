@@ -17,6 +17,9 @@ export class ValidateDtoMiddleware implements Middleware {
   constructor(private readonly dto: ClassConstructor<object>) {}
 
   public async execute(request: Request, _response: Response, next: NextFunction): Promise<void> {
+    if (!request.body || typeof request.body !== 'object' || Array.isArray(request.body)) {
+      throw new HttpError(StatusCodes.BAD_REQUEST, 'Request body must be an object');
+    }
     const instance = plainToInstance(this.dto, request.body);
     const errors = await validate(instance, {
       whitelist: true,

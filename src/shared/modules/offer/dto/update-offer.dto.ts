@@ -1,91 +1,85 @@
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayMinSize, ArrayNotEmpty, IsArray, IsBoolean, IsIn, IsInt, IsISO8601,
-  IsNumber, IsOptional, IsString, IsUrl, Length, Max, Min, ValidateNested,
+  ArrayMaxSize, ArrayMinSize, ArrayNotEmpty, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsISO8601,
+  IsNumber, IsObject, IsString, IsUrl, Length, Max, Min, ValidateIf, ValidateNested,
 } from 'class-validator';
 import type { Amenity, CityName, HousingType } from '../../../../types.js';
 import { AMENITIES, CITY_NAMES, HOUSING_TYPES } from '../../../../types.js';
 import {
-  Latitude, Longitude, OFFER_IMAGES_COUNT, OfferBedrooms, OfferDescriptionLength,
+  OFFER_IMAGES_COUNT, OfferBedrooms, OfferDescriptionLength,
   OfferMaxAdults, OfferPrice, OfferTitleLength,
 } from '../offer.constant.js';
+import { LocationDto } from './create-offer.dto.js';
 
-class UpdateLocationDto {
-  @IsNumber()
-  @Min(Latitude.Min)
-  @Max(Latitude.Max)
-  public latitude!: number;
-
-  @IsNumber()
-  @Min(Longitude.Min)
-  @Max(Longitude.Max)
-  public longitude!: number;
-}
+// PATCH may omit a field, but cannot clear a required value with null.
+const IfProvided = () => ValidateIf((_object, value) => value !== undefined);
 
 export class UpdateOfferDto {
-  @IsOptional()
+  @IfProvided()
   @IsString()
   @Length(OfferTitleLength.Min, OfferTitleLength.Max)
   public title?: string;
 
-  @IsOptional()
+  @IfProvided()
   @IsString()
   @Length(OfferDescriptionLength.Min, OfferDescriptionLength.Max)
   public description?: string;
 
-  @IsOptional()
-  @IsISO8601()
+  @IfProvided()
+  @IsISO8601({ strict: true })
   public publishedAt?: Date;
 
-  @IsOptional()
+  @IfProvided()
   @IsIn(CITY_NAMES)
   public city?: CityName;
 
-  @IsOptional()
+  @IfProvided()
   @IsUrl({ 'require_protocol': true })
   public previewImage?: string;
 
-  @IsOptional()
+  @IfProvided()
   @IsArray()
   @ArrayMinSize(OFFER_IMAGES_COUNT)
   @ArrayMaxSize(OFFER_IMAGES_COUNT)
   @IsUrl({ 'require_protocol': true }, { each: true })
   public images?: string[];
 
-  @IsOptional()
+  @IfProvided()
   @IsBoolean()
   public isPremium?: boolean;
 
-  @IsOptional()
+  @IfProvided()
   @IsIn(HOUSING_TYPES)
   public type?: HousingType;
 
-  @IsOptional()
+  @IfProvided()
   @IsInt()
   @Min(OfferBedrooms.Min)
   @Max(OfferBedrooms.Max)
   public bedrooms?: number;
 
-  @IsOptional()
+  @IfProvided()
   @IsInt()
   @Min(OfferMaxAdults.Min)
   @Max(OfferMaxAdults.Max)
   public maxAdults?: number;
 
-  @IsOptional()
-  @IsInt()
+  @IfProvided()
+  @IsNumber()
   @Min(OfferPrice.Min)
   @Max(OfferPrice.Max)
   public price?: number;
 
-  @IsOptional()
+  @IfProvided()
   @IsArray()
   @ArrayNotEmpty()
+  @ArrayUnique()
   @IsIn(AMENITIES, { each: true })
   public goods?: Amenity[];
 
-  @IsOptional()
+  @IfProvided()
+  @IsObject()
   @ValidateNested()
-  @Type(() => UpdateLocationDto)
-  public location?: UpdateLocationDto;
+  @Type(() => LocationDto)
+  public location?: LocationDto;
 }

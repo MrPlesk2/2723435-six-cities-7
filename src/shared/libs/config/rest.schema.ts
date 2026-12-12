@@ -3,33 +3,33 @@ import validator from 'convict-format-with-validator';
 
 convict.addFormats(validator);
 
-export type RestSchema = {
-  PORT: number;
+type DatabaseSchema = {
   SALT: string;
   DB_HOST: string;
   DB_PORT: number;
   DB_USER: string;
   DB_PASSWORD: string;
   DB_NAME: string;
+};
+
+export type RestSchema = DatabaseSchema & {
+  PORT: number;
   UPLOAD_DIRECTORY: string;
 };
 
-// Convict reads process.env when the schema is created,
-// so call this only after dotenv has loaded the .env file.
-// Defaults are null on purpose: every variable must be set,
-// otherwise validation fails and the app stops.
-export const createRestSchema = () => convict<RestSchema>({
-  PORT: {
-    doc: 'Port for incoming connections',
-    format: 'port',
-    env: 'PORT',
-    default: null as unknown as number,
-  },
+const nonEmptyString = (value: unknown): void => {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new Error('A non-empty string is required');
+  }
+};
+
+const databaseSchema = {
   SALT: {
     doc: 'Salt for password hash',
-    format: String,
+    format: nonEmptyString,
     env: 'SALT',
     default: null as unknown as string,
+    sensitive: true,
   },
   DB_HOST: {
     doc: 'IP address of the database server (MongoDB)',
@@ -45,26 +45,39 @@ export const createRestSchema = () => convict<RestSchema>({
   },
   DB_USER: {
     doc: 'Username to connect to the database',
-    format: String,
+    format: nonEmptyString,
     env: 'DB_USER',
     default: null as unknown as string,
   },
   DB_PASSWORD: {
     doc: 'Password to connect to the database',
-    format: String,
+    format: nonEmptyString,
     env: 'DB_PASSWORD',
     default: null as unknown as string,
     sensitive: true,
   },
   DB_NAME: {
     doc: 'Database name (MongoDB)',
-    format: String,
+    format: nonEmptyString,
     env: 'DB_NAME',
     default: null as unknown as string,
   },
+};
+
+// Create the schema after dotenv has loaded the environment.
+export const createDatabaseSchema = () => convict<DatabaseSchema>(databaseSchema);
+
+export const createRestSchema = () => convict<RestSchema>({
+  ...databaseSchema,
+  PORT: {
+    doc: 'Port for incoming connections',
+    format: 'port',
+    env: 'PORT',
+    default: null as unknown as number,
+  },
   UPLOAD_DIRECTORY: {
     doc: 'Directory for uploaded user files',
-    format: String,
+    format: nonEmptyString,
     env: 'UPLOAD_DIRECTORY',
     default: null as unknown as string,
   },

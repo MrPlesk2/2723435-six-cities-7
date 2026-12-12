@@ -23,20 +23,21 @@ export class CommentController extends Controller {
     @inject(Component.AuthService) private readonly auth: AuthService,
   ) {
     super();
-    const objectId = () => new ValidateObjectIdMiddleware('offerId');
-    const offerExists = () => new DocumentExistsMiddleware(this.offers, 'Offer', 'offerId');
-    const privateRoute = () => new PrivateRouteMiddleware(this.auth);
+    const validateId = new ValidateObjectIdMiddleware('offerId');
+    const offerExists = new DocumentExistsMiddleware(this.offers, 'Offer', 'offerId');
+    const privateRoute = new PrivateRouteMiddleware(this.auth);
     this.addRoute({
       path: '/:offerId/comments', method: 'get', handler: this.index,
-      middleware: [objectId(), offerExists()],
+      middleware: [validateId, offerExists],
     });
     this.addRoute({
       path: '/:offerId/comments', method: 'post', handler: this.create,
-      middleware: [objectId(), new ValidateDtoMiddleware(CreateCommentDto), privateRoute(), offerExists()],
+      middleware: [privateRoute, validateId, new ValidateDtoMiddleware(CreateCommentDto), offerExists],
     });
   }
 
   public async index(request: Request<CommentParams>, response: Response): Promise<void> {
+    this.auth.getUserId(request, false);
     const comments = await this.comments.findByOfferId(request.params.offerId);
     this.ok(response, comments.map(toCommentRdo));
   }

@@ -1,4 +1,4 @@
-import { NextFunction, Request, Response } from 'express';
+import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { inject, injectable } from 'inversify';
 import { Config, RestSchema } from '../../libs/config/index.js';
@@ -24,7 +24,10 @@ export class UserController extends Controller {
   ) {
     super();
     const avatarOptions = {
-      allowedMimeTypes: ['image/jpeg', 'image/png'],
+      signatures: {
+        'image/jpeg': Buffer.from('ffd8ff', 'hex'),
+        'image/png': Buffer.from('89504e470d0a1a0a', 'hex'),
+      },
       maxFileSize: 5 * 1024 * 1024,
     } as const;
     const uploadDirectory = this.config.get('UPLOAD_DIRECTORY');
@@ -33,13 +36,9 @@ export class UserController extends Controller {
       required: false,
     });
     const registrationGuard: Middleware = {
-      execute: async (request: Request, _response: Response, next: NextFunction): Promise<void> => {
-        if (await this.auth.getUser(request, false)) {
+      execute: (request, _response, next) => {
+        if (this.auth.getUserId(request, false)) {
           next(new HttpError(StatusCodes.FORBIDDEN, 'Already authenticated'));
-          return;
-        }
-        if (request.body.email && await this.users.findByEmail(request.body.email)) {
-          next(new HttpError(StatusCodes.CONFLICT, 'User with this email already exists'));
           return;
         }
         next();
@@ -49,7 +48,7 @@ export class UserController extends Controller {
       path: '/register',
       method: 'post',
       handler: this.register,
-      middleware: [uploadOptionalAvatar, new ValidateDtoMiddleware(CreateUserDto), registrationGuard],
+      middleware: [registrationGuard, uploadOptionalAvatar, new ValidateDtoMiddleware(CreateUserDto)],
     });
     this.addRoute({
       path: '/login',
@@ -57,15 +56,15 @@ export class UserController extends Controller {
       handler: this.login,
       middleware: [new ValidateDtoMiddleware(LoginUserDto)],
     });
-    const privateRoute = () => new PrivateRouteMiddleware(this.auth);
-    this.addRoute({ path: '/login', method: 'get', handler: this.check, middleware: [privateRoute()] });
-    this.addRoute({ path: '/logout', method: 'delete', handler: this.logout, middleware: [privateRoute()] });
+    const privateRoute = new PrivateRouteMiddleware(this.auth);
+    this.addRoute({ path: '/login', method: 'get', handler: this.check, middleware: [privateRoute] });
+    this.addRoute({ path: '/logout', method: 'delete', handler: this.logout, middleware: [privateRoute] });
     this.addRoute({
       path: '/avatar',
       method: 'post',
       handler: this.uploadAvatar,
       middleware: [
-        privateRoute(),
+        privateRoute,
         new UploadFileMiddleware(uploadDirectory, 'avatar', avatarOptions),
       ],
     });
@@ -73,6 +72,9 @@ export class UserController extends Controller {
 
   public async register(request: Request<Record<string, string>, unknown, CreateUserDto>, response: Response): Promise<void> {
     const { name, email, password, type } = request.body;
+    if (await this.users.findByEmail(email)) {
+      throw new HttpError(StatusCodes.CONFLICT, 'User with this email already exists');
+    }
     const avatarUrl = request.file
       ? `/upload/${request.file.filename}`
       : undefined;

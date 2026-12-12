@@ -7,6 +7,37 @@ import { DefaultUserService } from '../dist/shared/modules/user/default-user.ser
 
 const logger = { debug() {}, info() {} };
 
+test('offer and comment lists are newest first with separate limits for public, premium and favorite lists', async () => {
+  const calls = [];
+  const model = {
+    find(filter) {
+      const call = { filter };
+      calls.push(call);
+      return {
+        sort(order) { call.sort = order; return this; },
+        limit(count) { call.limit = count; return this; },
+        populate() { return this; },
+        exec: async () => [],
+      };
+    },
+  };
+  const users = { findById: () => ({ exec: async () => ({ favorites: ['offer'] }) }) };
+  const offers = new DefaultOfferService(logger, model, model, users);
+  await offers.find();
+  await offers.find(80);
+  await offers.findPremium('Paris');
+  await offers.findFavorites('user');
+  await new DefaultCommentService(model, offers).findByOfferId('offer');
+  const sort = { publishedAt: -1, _id: -1 };
+  assert.deepEqual(calls, [
+    { filter: undefined, sort, limit: 60 },
+    { filter: undefined, sort, limit: 80 },
+    { filter: { city: 'Paris', isPremium: true }, sort, limit: 3 },
+    { filter: { _id: { $in: ['offer'] } }, sort },
+    { filter: { offer: 'offer' }, sort, limit: 50 },
+  ]);
+});
+
 test('comment creation updates statistics once and excludes the password', async () => {
   const calls = [];
   const document = { id: 'comment', populate: async (...args) => { calls.push(args); return document; } };

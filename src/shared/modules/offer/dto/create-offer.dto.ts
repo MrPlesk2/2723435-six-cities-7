@@ -1,7 +1,7 @@
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayMinSize, ArrayNotEmpty, IsArray, IsBoolean, IsIn, IsInt, IsISO8601,
-  IsNumber, IsString, IsUrl, Length, Max, Min, ValidateNested,
+  ArrayMaxSize, ArrayMinSize, ArrayNotEmpty, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsISO8601,
+  IsNumber, IsObject, IsString, IsUrl, Length, Max, Min, ValidateNested,
 } from 'class-validator';
 import type { Amenity, CityName, HousingType } from '../../../../types.js';
 import { AMENITIES, CITY_NAMES, HOUSING_TYPES } from '../../../../types.js';
@@ -31,7 +31,7 @@ export class CreateOfferDto {
   @Length(OfferDescriptionLength.Min, OfferDescriptionLength.Max)
   public description!: string;
 
-  @IsISO8601()
+  @IsISO8601({ strict: true })
   public publishedAt!: Date;
 
   @IsIn(CITY_NAMES)
@@ -62,18 +62,20 @@ export class CreateOfferDto {
   @Max(OfferMaxAdults.Max)
   public maxAdults!: number;
 
-  @IsInt()
+  @IsNumber()
   @Min(OfferPrice.Min)
   @Max(OfferPrice.Max)
   public price!: number;
 
   @IsArray()
   @ArrayNotEmpty()
+  @ArrayUnique()
   @IsIn(AMENITIES, { each: true })
   public goods!: Amenity[];
 
   public authorId!: string;
 
+  @IsObject()
   @ValidateNested()
   @Type(() => LocationDto)
   public location!: LocationDto;

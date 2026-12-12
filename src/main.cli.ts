@@ -2,24 +2,23 @@
 import 'reflect-metadata';
 import chalk from 'chalk';
 import { readFile } from 'node:fs/promises';
-import { createInterface } from 'node:readline';
+import { config } from 'dotenv';
+import { getMongoURI } from './shared/helpers/index.js';
+import { createDatabaseSchema } from './shared/libs/config/index.js';
 import { generateOffers } from './cli/generate-offers.js';
 import { importOffersToDatabase } from './cli/import-to-database.js';
 
 const helpText = `
 ${chalk.bold('Программа для подготовки данных для REST API сервера.')}
 
-Введите команду после приглашения. Для выхода используйте exit или quit.
+Пример запуска: npm run cli -- --import mocks/offers.tsv
 
 Команды:
  ${chalk.green('--version')}                  выводит номер версии
  ${chalk.green('--help')}                     печатает эту справку
- ${chalk.green('--import <filepath> <db-uri> <salt>')}
-                             импортирует данные из TSV в MongoDB
+ ${chalk.green('--import <filepath>')}        импортирует TSV в MongoDB с настройками из окружения
  ${chalk.green('--generate <n> <filepath> <url>')} генерирует тестовые данные
 
-Пример импорта:
- --import mocks/offers.tsv "mongodb://admin:test@127.0.0.1:27017/six-cities?authSource=admin" secret
 `;
 
 const getVersion = async (): Promise<string> => {
@@ -40,10 +39,20 @@ const executeCommand = async (command: string, args: string[]): Promise<void> =>
   }
 
   if (command === '--import') {
-    const [filepath, databaseUri, salt] = args;
-    if (!filepath || !databaseUri || !salt) {
-      throw new Error('Использование: --import <filepath> <db-uri> <salt>');
+    const [filepath, uri, explicitSalt] = args;
+    if (!filepath || (args.length !== 1 && (args.length !== 3 || !uri || !explicitSalt))) {
+      throw new Error('Использование: --import <filepath>');
     }
+    config();
+    const database = createDatabaseSchema();
+    if (!uri) {
+      database.validate({ allowed: 'strict' });
+    }
+    const databaseUri = uri ?? getMongoURI(
+      database.get('DB_USER'), database.get('DB_PASSWORD'), database.get('DB_HOST'),
+      database.get('DB_PORT'), database.get('DB_NAME'),
+    );
+    const salt = explicitSalt ?? database.get('SALT');
     const offersCount = await importOffersToDatabase(filepath, databaseUri, salt, (count) => {
       console.log(`Обработано предложений: ${count}`);
     });
@@ -64,46 +73,8 @@ const executeCommand = async (command: string, args: string[]): Promise<void> =>
   throw new Error(`Неизвестная команда: ${command}`);
 };
 
-const parseCommand = (line: string): string[] =>
-  (line.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? [])
-    .map((part) => part.replace(/^['"]|['"]$/g, ''));
-
-const runInteractive = async (): Promise<void> => {
-  console.log(helpText);
-  const input = createInterface({ input: process.stdin, output: process.stdout });
-  const prompt = chalk.cyan('six-cities> ');
-  process.stdout.write(prompt);
-
-  for await (const line of input) {
-    const [command, ...args] = parseCommand(line);
-    if (!command) {
-      process.stdout.write(prompt);
-      continue;
-    }
-    if (command === 'exit' || command === 'quit') {
-      return;
-    }
-
-    try {
-      await executeCommand(command, args);
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(chalk.red(message));
-    }
-    process.stdout.write(prompt);
-  }
-};
-
-const run = async (): Promise<void> => {
-  const [command, ...args] = process.argv.slice(2);
-  if (!command) {
-    await runInteractive();
-    return;
-  }
-  await executeCommand(command, args);
-};
-
-run().catch((error: unknown) => {
+const [command = '--help', ...args] = process.argv.slice(2);
+executeCommand(command, args).catch((error: unknown) => {
   const message = error instanceof Error ? error.message : String(error);
   console.error(chalk.red(message));
   process.exitCode = 1;

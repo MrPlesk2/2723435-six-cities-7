@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { DatabaseClient } from '../shared/libs/database-client/index.js';
 import { OfferService } from '../shared/modules/offer/index.js';
 import { UserService } from '../shared/modules/user/index.js';
@@ -5,9 +6,6 @@ import { Component } from '../shared/types/index.js';
 import type { Offer } from '../types.js';
 import { createCliContainer } from './cli.container.js';
 import { importOffers } from './import-offers.js';
-
-// TSV contains no passwords, so imported authors get this one.
-const DEFAULT_USER_PASSWORD = '123456';
 
 export const importOffersToDatabase = async (
   filepath: string,
@@ -29,7 +27,8 @@ export const importOffersToDatabase = async (
       return cachedId;
     }
 
-    const user = await userService.findOrCreate({ ...author, password: DEFAULT_USER_PASSWORD }, salt);
+    const password = process.env.IMPORT_USER_PASSWORD || randomBytes(6).toString('hex');
+    const user = await userService.findOrCreate({ ...author, password }, salt);
     authorIds.set(author.email, user.id);
     return user.id;
   };

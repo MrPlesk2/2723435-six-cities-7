@@ -1,3 +1,4 @@
+import { rm } from 'node:fs/promises';
 import { ErrorRequestHandler } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { inject, injectable } from 'inversify';
@@ -12,12 +13,18 @@ import { HttpError } from './http-error.js';
 export class ExceptionFilter implements ExceptionFilterInterface {
   constructor(@inject(Component.Logger) private readonly logger: Logger) {}
 
-  public catch: ErrorRequestHandler = (exception: unknown, request, response, next): void => {
+  public catch: ErrorRequestHandler = async (exception: unknown, request, response, next): Promise<void> => {
     const error = exception instanceof Error ? exception : new Error(String(exception));
     this.logger.error(`${request.method} ${request.path}: ${error.message}`, error);
     if (response.headersSent) {
       next(exception);
       return;
+    }
+
+    if (request.file?.path) {
+      await rm(request.file.path, { force: true }).catch((cleanupError: Error) => {
+        this.logger.error('Failed to remove a rejected upload', cleanupError);
+      });
     }
 
     let status = StatusCodes.INTERNAL_SERVER_ERROR;
@@ -28,6 +35,9 @@ export class ExceptionFilter implements ExceptionFilterInterface {
     } else if (error instanceof mongoose.Error.CastError || error instanceof mongoose.Error.ValidationError || error instanceof MulterError) {
       status = StatusCodes.BAD_REQUEST;
       message = 'Invalid request data';
+    } else if (error.message === 'Multipart: Boundary not found' || error.message === 'Unexpected end of form') {
+      status = StatusCodes.BAD_REQUEST;
+      message = 'Invalid multipart form';
     } else if ('type' in error && error.type === 'entity.parse.failed') {
       status = StatusCodes.BAD_REQUEST;
       message = 'Invalid JSON';

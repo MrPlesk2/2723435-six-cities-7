@@ -1,8 +1,9 @@
+import cors from 'cors';
 import express, { Express } from 'express';
 import { Server } from 'node:http';
 import { resolve as resolvePath } from 'node:path';
 import { StatusCodes } from 'http-status-codes';
-import { inject, injectable, optional } from 'inversify';
+import { inject, injectable } from 'inversify';
 import { getMongoURI } from '../shared/helpers/index.js';
 import { Config, RestSchema } from '../shared/libs/config/index.js';
 import { DatabaseClient } from '../shared/libs/database-client/index.js';
@@ -27,7 +28,7 @@ export class RestApplication {
     @inject(Component.UserController) private readonly users: UserController,
     @inject(Component.FavoriteController) private readonly favorites: FavoriteController,
     @inject(Component.ExceptionFilter) private readonly exceptionFilter: ExceptionFilterInterface,
-    @inject(Component.CommentController) @optional() private readonly comments?: CommentController,
+    @inject(Component.CommentController) private readonly comments: CommentController,
   ) {}
 
   private async initDb(): Promise<void> {
@@ -39,6 +40,7 @@ export class RestApplication {
   }
 
   private initMiddleware(): void {
+    this.app.use(cors());
     this.app.use(express.json());
     this.app.use('/upload', express.static(resolvePath(this.config.get('UPLOAD_DIRECTORY'))));
   }
@@ -47,9 +49,7 @@ export class RestApplication {
     this.app.use('/offers', this.offers.router);
     this.app.use('/users', this.users.router);
     this.app.use('/favorites', this.favorites.router);
-    if (this.comments) {
-      this.app.use('/offers', this.comments.router);
-    }
+    this.app.use('/offers', this.comments.router);
   }
 
   private initExceptionFilters(): void {
@@ -74,8 +74,8 @@ export class RestApplication {
 
   public async init(): Promise<void> {
     this.logger.info('Application initialization');
+    await this.initDb();
     try {
-      await this.initDb();
       this.initMiddleware();
       this.initControllers();
       this.initExceptionFilters();
