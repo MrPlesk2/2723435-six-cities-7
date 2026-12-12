@@ -1,0 +1,40 @@
+.page--login {
+  min-height: 100vh;
+  height: auto;
+  overflow: visible;
+}
+
+.page--login .login {
+  padding-top: clamp(24px, 12vh, 160px);
+  padding-bottom: 32px;
+}
+
+.user__avatar,
+.property__image,
+.place-card__image {
+  object-fit: cover;
+}
+
+.place-card__image {
+  height: 200px;
+}
+
+.favorites__card .place-card__image {
+  height: 110px;
+}
+
+.property__image, .property__avatar, .reviews__avatar {
+  height: 100%;
+}
+
+.place-card__name,
+.property__name,
+.property__text,
+.reviews__text {
+  overflow-wrap: anywhere;
+}
+
+.property__text,
+.reviews__text {
+  white-space: pre-wrap;
+}
